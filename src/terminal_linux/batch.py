@@ -7,6 +7,7 @@ screenshot at the end.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Callable
 
 from . import actions, agent_tools
@@ -22,8 +23,19 @@ def _int(step: dict[str, Any], key: str, default: int | None = None) -> int:
         raise SessionError(f"step needs integer {key!r}", code="bad_args")
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise SessionError(f"{key!r} must be an integer, got {value!r}", code="bad_args") from None
+
+
+def _seconds(step: dict[str, Any], key: str, default: float) -> float:
+    value = step.get(key, default)
+    try:
+        number = float(value)
+        if not isinstance(value, bool) and math.isfinite(number) and number >= 0:
+            return number
+    except (ValueError, TypeError, OverflowError):
+        pass
+    raise SessionError(f"{key!r} must be a finite nonnegative number", code="bad_args")
 
 
 def _str(step: dict[str, Any], key: str) -> str:
@@ -74,19 +86,19 @@ def _key(name: str, s: dict[str, Any]) -> dict[str, Any]:
 
 
 def _wait(name: str, s: dict[str, Any]) -> dict[str, Any]:
-    return agent_tools.wait(name, float(s.get("seconds", 1.0)))
+    return agent_tools.wait(name, _seconds(s, "seconds", 1.0))
 
 
 def _wait_stable(name: str, s: dict[str, Any]) -> dict[str, Any]:
     return agent_tools.wait_stable(
-        name, timeout=float(s.get("timeout", 10.0)), settle=float(s.get("settle", 0.6))
+        name, timeout=_seconds(s, "timeout", 10.0), settle=_seconds(s, "settle", 0.6)
     )
 
 
 def _wait_window(name: str, s: dict[str, Any]) -> dict[str, Any]:
     result = agent_tools.wait_window(
         name, title=s.get("title"), cls=s.get("class"),
-        timeout=float(s.get("timeout", 10.0)), gone=bool(s.get("gone", False)),
+        timeout=_seconds(s, "timeout", 10.0), gone=bool(s.get("gone", False)),
     )
     if result.get("timeout"):
         # Inside a batch a missing window means the following steps would act blind.
@@ -103,7 +115,13 @@ def _focus(name: str, s: dict[str, Any]) -> dict[str, Any]:
 def _open(name: str, s: dict[str, Any]) -> dict[str, Any]:
     import shlex
 
-    return {"pid": open_app(name, shlex.split(_str(s, "command")))}
+    try:
+        argv = shlex.split(_str(s, "command"))
+    except ValueError as exc:
+        raise SessionError(str(exc), code="bad_args") from exc
+    if not argv:
+        raise SessionError("empty command", code="bad_args")
+    return {"pid": open_app(name, argv)}
 
 
 STEP_HANDLERS: dict[str, Callable[[str, dict[str, Any]], dict[str, Any]]] = {

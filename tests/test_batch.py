@@ -72,3 +72,16 @@ def test_every_documented_action_has_a_handler():
         "wait_window", "focus", "open", "open_url", "run_in_terminal",
         "clipboard_set", "clipboard_get",
     }
+
+
+@pytest.mark.parametrize("step", [
+    {"action": "wait", "seconds": "nan"},
+    {"action": "wait_stable", "timeout": None},
+    {"action": "wait_window", "timeout": "invalid"},
+    {"action": "open", "command": "  "},
+    {"action": "open", "command": "'unfinished"},
+])
+def test_malformed_arguments_fail_as_batch_results(step):
+    result = batch.run_batch("demo", [step])
+    assert result["code"] == "bad_args"
+    assert result["failed_step"] == 0
